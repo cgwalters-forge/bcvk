@@ -5,6 +5,7 @@
 //! and CI/CD workflows.
 
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -63,6 +64,13 @@ pub struct SshOpts {
     /// This should match the container name from podman or the VM ID
     /// used when starting the ephemeral VM.
     pub container_name: String,
+
+    /// Disable pseudo-terminal allocation, like `ssh -T`
+    ///
+    /// A terminal is also not allocated when stdin is not a terminal,
+    /// so piped input is not echoed back.
+    #[clap(short = 'T', long)]
+    pub no_tty: bool,
 
     /// Additional SSH client arguments to pass through
     ///
@@ -222,7 +230,11 @@ impl EphemeralCommands {
 
                 run_ephemeral_ssh::wait_for_ssh_ready(&opts.container_name, None, progress_bar)?;
 
-                ssh::connect_via_container(&opts.container_name, opts.args)
+                let ssh_options = ssh::SshConnectionOptions {
+                    allocate_tty: !opts.no_tty && std::io::stdin().is_terminal(),
+                    ..ssh::SshConnectionOptions::default()
+                };
+                ssh::connect_via_container(&opts.container_name, opts.args, &ssh_options)
             }
             EphemeralCommands::Ps { json } => {
                 let containers = list_ephemeral_containers()?;

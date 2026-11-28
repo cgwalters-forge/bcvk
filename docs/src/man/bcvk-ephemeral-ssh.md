@@ -54,6 +54,10 @@ For automatic cleanup on SSH exit, use **bcvk-ephemeral-run-ssh**(8) instead.
 
     SSH arguments like -v, -L, -o
 
+**-T**, **--no-tty**
+
+    Disable pseudo-terminal allocation, like `ssh -T`
+
 <!-- END GENERATED OPTIONS -->
 
 # EXAMPLES
@@ -77,6 +81,11 @@ Check disk usage:
 View journal logs:
 
     bcvk ephemeral ssh myvm 'journalctl -f'
+
+Pipe input to a remote command; no terminal is allocated when stdin is
+not a terminal, or when **-T** is given, so the input is not echoed back:
+
+    cat token | bcvk ephemeral ssh myvm 'cat > /etc/token'
 
 ## SSH Options
 
