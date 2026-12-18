@@ -124,11 +124,13 @@ fn build_podman_ssh_command(
     args: &[String],
     options: &SshConnectionOptions,
 ) -> Result<Command> {
+    // Always keep stdin open (-i) so piped input reaches the remote command
+    // even without a TTY.
     let mut cmd = Command::new("podman");
     if options.allocate_tty {
         cmd.args(["exec", "-it", "--", container_name, "ssh"]);
     } else {
-        cmd.args(["exec", "--", container_name, "ssh"]);
+        cmd.args(["exec", "-i", "--", container_name, "ssh"]);
     }
 
     let keypath = Utf8Path::new("/run/tmproot")
@@ -167,6 +169,8 @@ pub fn connect(
     let mut cmd = build_podman_ssh_command(container_name, &args, options)?;
 
     if options.suppress_output {
+        // Probes must not consume stdin meant for the real session.
+        cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::null()).stderr(Stdio::null());
     } else {
         cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
@@ -218,8 +222,12 @@ pub fn connect_captured(container_name: &str, args: Vec<String>) -> Result<Captu
 }
 
 /// Convenience function for connecting with error handling (non-zero exit = error)
-pub fn connect_via_container(container_name: &str, args: Vec<String>) -> Result<()> {
-    let status = connect(container_name, args, &SshConnectionOptions::default())?;
+pub fn connect_via_container(
+    container_name: &str,
+    args: Vec<String>,
+    options: &SshConnectionOptions,
+) -> Result<()> {
+    let status = connect(container_name, args, options)?;
     if !status.success() {
         return Err(eyre!(
             "SSH connection failed with exit code: {:?}",
@@ -307,6 +315,31 @@ mod tests {
         let metadata = std::fs::metadata(key_pair.private_key_path.as_std_path()).unwrap();
         let permissions = metadata.permissions();
         assert_eq!(permissions.mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn test_podman_ssh_command_tty() {
+        let args = |allocate_tty| -> Vec<String> {
+            let options = SshConnectionOptions {
+                allocate_tty,
+                ..SshConnectionOptions::default()
+            };
+            build_podman_ssh_command("vm", &["cat".to_string()], &options)
+                .unwrap()
+                .get_args()
+                .map(|a| a.to_str().unwrap().to_owned())
+                .collect()
+        };
+
+        let tty = args(true);
+        assert_eq!(&tty[..2], ["exec", "-it"]);
+        assert!(tty.iter().any(|a| a == "-t"));
+
+        // Without a TTY, stdin must still be forwarded, but nothing may
+        // request a terminal, or piped input is echoed back.
+        let no_tty = args(false);
+        assert_eq!(&no_tty[..2], ["exec", "-i"]);
+        assert!(!no_tty.iter().any(|a| a == "-t" || a == "-it"));
     }
 
     #[test]

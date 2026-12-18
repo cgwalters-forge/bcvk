@@ -160,7 +160,17 @@ fn test_run_ephemeral_container_ssh_access() -> TestResult {
         sh,
         "{bck} ephemeral ssh {container_name} echo SSH_TEST_SUCCESS"
     )
-    .read()?;
+    .read();
+
+    // Piped stdin must come back exactly once: with a TTY it was echoed
+    // (and got CRLF line endings), leaking secrets piped in.
+    let piped = "piped-secret\n";
+    let piped_auto = cmd!(sh, "{bck} ephemeral ssh {container_name} cat")
+        .stdin(piped)
+        .read();
+    let piped_no_tty = cmd!(sh, "{bck} ephemeral ssh -T {container_name} cat")
+        .stdin(piped)
+        .read();
 
     // Cleanup: stop the container
     let _ = cmd!(sh, "podman stop {container_name}")
@@ -168,7 +178,9 @@ fn test_run_ephemeral_container_ssh_access() -> TestResult {
         .quiet()
         .run();
 
-    assert!(stdout.contains("SSH_TEST_SUCCESS"));
+    assert!(stdout?.contains("SSH_TEST_SUCCESS"));
+    assert_eq!(piped_auto?, piped.trim_end());
+    assert_eq!(piped_no_tty?, piped.trim_end());
     Ok(())
 }
 integration_test!(test_run_ephemeral_container_ssh_access);
